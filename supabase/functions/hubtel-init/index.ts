@@ -132,10 +132,13 @@ Deno.serve(async (req: Request) => {
 
   const payload = await response.json().catch(() => null);
   if (!response.ok || payload?.responseCode !== "0000" || !payload?.data?.checkoutUrl) {
-    return json(
-      { error: payload?.message ?? payload?.status ?? "Hubtel checkout initialization failed" },
-      400,
-    );
+    const providerMessage =
+      payload?.message ??
+      payload?.responseMessage ??
+      payload?.statusDescription ??
+      payload?.status ??
+      "Hubtel checkout initialization failed";
+    return json({ error: providerMessage, provider_response: payload }, 400);
   }
 
   const { error: updateError } = await adminClient

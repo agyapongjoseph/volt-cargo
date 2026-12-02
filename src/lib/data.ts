@@ -1117,7 +1117,17 @@ export async function initiateInvoicePayment(
   const { data, error } = await db.functions.invoke("hubtel-init", {
     body: { invoice_code: invoiceCode, payment_type: paymentType },
   });
-  if (error) throw error;
+  if (error) {
+    const context = (error as { context?: Response }).context;
+    if (context) {
+      const response = await context
+        .clone()
+        .json()
+        .catch(() => null);
+      if (response?.error) throw new Error(response.error);
+    }
+    throw error;
+  }
   if (!data?.checkout_url) throw new Error("Hubtel checkout URL was not returned.");
   window.location.href = data.checkout_url;
 }
