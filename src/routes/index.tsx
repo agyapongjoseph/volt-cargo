@@ -548,7 +548,7 @@ const faqs = [
   },
   {
     q: "Where is your warehouse located in China?",
-    a: "North Area of Shanghua Industrial ZoneLecong Town, Shunde District Foshan City, Guangdong Province, China 佛山市顺德区乐从镇上华工业北区1号 ",
+    a: "Warehouse D2, Helongsha Road, Lishui Town, Nanhai District, Foshan City, Guangdong Province, China. Warehouse Contact/PIC: Mr. Yang, 0086-15603070111. Warehouse code: VOLT3126.",
   },
   {
     q: "How do I get my consignment code?",

@@ -31,8 +31,13 @@ Deno.serve(async (req: Request) => {
   };
 
   if (isPaid) {
-    update.paid = true;
-    update.paid_at = data.PaymentDate ?? data.date ?? new Date().toISOString();
+    if (String(clientReference).startsWith("DEP-")) {
+      update.deposit_paid = true;
+      update.deposit_paid_at = data.PaymentDate ?? data.date ?? new Date().toISOString();
+    } else {
+      update.paid = true;
+      update.paid_at = data.PaymentDate ?? data.date ?? new Date().toISOString();
+    }
   }
 
   const { error } = await supabase

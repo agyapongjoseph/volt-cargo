@@ -17,6 +17,7 @@ type InvoiceRecord = {
   amount_cents: number;
   currency: string;
   paid: boolean;
+  deposit_paid: boolean;
   shipments?:
     | {
         code?: string;
@@ -60,21 +61,27 @@ Deno.serve(async (req: Request) => {
   });
   const adminClient = createClient(supabaseUrl, serviceKey);
 
-  const { invoice_code } = await req.json().catch(() => ({ invoice_code: null }));
+  const { invoice_code, payment_type = "full" } = await req.json().catch(() => ({
+    invoice_code: null,
+    payment_type: "full",
+  }));
   if (!invoice_code || typeof invoice_code !== "string")
     return json({ error: "invoice_code is required" }, 400);
 
   const { data: invoice, error: invoiceError } = await userClient
     .from("invoices")
     .select(
-      "invoice_code, amount_cents, currency, paid, shipments(code, clients(client_code, full_name, email, phone))",
+      "invoice_code, amount_cents, currency, paid, deposit_paid, shipments(code, clients(client_code, full_name, email, phone))",
     )
     .eq("invoice_code", invoice_code.trim().toUpperCase())
     .maybeSingle<InvoiceRecord>();
 
   if (invoiceError) return json({ error: invoiceError.message }, 400);
   if (!invoice) return json({ error: "Invoice not found or not accessible" }, 404);
-  if (invoice.paid) return json({ error: "Invoice is already paid" }, 400);
+  if (payment_type === "deposit" && (invoice.deposit_paid || invoice.paid))
+    return json({ error: "The 50% deposit is already paid" }, 400);
+  if (payment_type !== "deposit" && invoice.paid)
+    return json({ error: "Invoice is already paid" }, 400);
   if (invoice.currency !== "USD")
     return json({ error: "Only USD invoices can be converted to Hubtel GHS checkout" }, 400);
 
@@ -84,11 +91,12 @@ Deno.serve(async (req: Request) => {
     return error instanceof Error ? error.message : "Could not load exchange rate";
   });
   if (typeof exchangeRate === "string") return json({ error: exchangeRate }, 400);
-  const usdAmount = invoice.amount_cents / 100;
+  const usdAmount =
+    payment_type === "deposit" ? invoice.amount_cents / 200 : invoice.amount_cents / 100;
   const ghsAmount = roundMoney(usdAmount * exchangeRate);
-  const clientReference = buildClientReference(invoice.invoice_code);
+  const clientReference = buildClientReference(invoice.invoice_code, payment_type);
   const description = sanitizeHubtelDescription(
-    `VoltCargo invoice ${invoice.invoice_code} for shipment ${shipment?.code ?? "cargo"}`,
+    `VoltCargo ${payment_type === "deposit" ? "50 percent deposit" : "invoice"} ${invoice.invoice_code} for shipment ${shipment?.code ?? "cargo"}`,
   );
   const authorization = btoa(`${hubtelApiId}:${hubtelApiKey}`);
 
@@ -162,9 +170,12 @@ async function getUsdToGhsRate(adminClient: ReturnType<typeof createClient>) {
   return rate;
 }
 
-function buildClientReference(invoiceCode: string) {
+function buildClientReference(invoiceCode: string, paymentType: string) {
   const cleanInvoiceCode = invoiceCode.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 22);
-  return `${cleanInvoiceCode}-${Date.now().toString(36).slice(-8)}`.slice(0, 32);
+  return `${paymentType === "deposit" ? "DEP" : "INV"}-${cleanInvoiceCode}-${Date.now().toString(36).slice(-8)}`.slice(
+    0,
+    32,
+  );
 }
 
 function roundMoney(value: number) {

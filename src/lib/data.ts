@@ -85,10 +85,12 @@ export type Shipment = {
   declaredValue: number;
   invoiceTotal: number;
   paid: boolean;
+  depositPaid: boolean;
   status: ShipmentStatus;
   createdAt: string;
   eta: string;
   description: string;
+  consolidationReference: string | null;
 };
 
 export type Invoice = {
@@ -99,6 +101,7 @@ export type Invoice = {
   amount: number;
   currency: string;
   paid: boolean;
+  depositPaid: boolean;
   issued: string;
   lineItems: InvoiceLineItem[];
   hubtelAmountGhs: number;
@@ -197,6 +200,7 @@ type InvoiceRow = {
   amount_cents: number | null;
   currency?: string | null;
   paid: boolean | null;
+  deposit_paid?: boolean | null;
   paid_at?: string | null;
   created_at: string | null;
   hubtel_client_reference?: string | null;
@@ -246,6 +250,7 @@ type ShipmentRow = {
   status: ShipmentStatus;
   eta: string | null;
   created_at: string;
+  consolidation_reference?: string | null;
   clients: ClientRow | ClientRow[] | null;
   invoices: InvoiceRow | InvoiceRow[] | null;
 };
@@ -387,10 +392,12 @@ function mapShipment(row: ShipmentRow): Shipment {
     declaredValue: Number(row.declared_value ?? 0),
     invoiceTotal: Number(invoice?.amount_cents ?? 0) / 100,
     paid: Boolean(invoice?.paid),
+    depositPaid: Boolean(invoice?.deposit_paid || invoice?.paid),
     status: row.status,
     createdAt: dateOnly(row.created_at),
     eta: dateOnly(row.eta) || estimateShipmentEta(row),
     description: row.description ?? "",
+    consolidationReference: row.consolidation_reference ?? null,
   };
 }
 
@@ -407,6 +414,7 @@ function mapInvoice(row: InvoiceWithShipmentRow): Invoice {
     amount: Number(row.amount_cents ?? 0) / 100,
     currency: row.currency ?? "USD",
     paid: Boolean(row.paid),
+    depositPaid: Boolean(row.deposit_paid || row.paid),
     issued: dateOnly(row.created_at),
     lineItems: lineItems
       .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
@@ -432,8 +440,9 @@ const shipmentSelect = `
   status,
   eta,
   created_at,
+  consolidation_reference,
   clients!inner(client_code, full_name, email, phone, city, country, created_at),
-  invoices(invoice_code, amount_cents, currency, paid, created_at)
+  invoices(invoice_code, amount_cents, currency, paid, deposit_paid, created_at)
 `;
 
 export async function getCurrentClient(): Promise<Client | null> {
@@ -658,10 +667,12 @@ export async function publicTrackShipment(code: string): Promise<Shipment | unde
     declaredValue: 0,
     invoiceTotal: 0,
     paid: false,
+    depositPaid: false,
     status: row.status,
     createdAt: dateOnly(row.created_at),
     eta: dateOnly(row.eta),
     description: row.description ?? "",
+    consolidationReference: row.consolidation_reference ?? null,
   };
 }
 
@@ -681,7 +692,7 @@ export async function getInvoices(): Promise<Invoice[]> {
   const { data, error } = await db
     .from("invoices")
     .select(
-      "id, invoice_code, amount_cents, currency, paid, paid_at, hubtel_client_reference, hubtel_transaction_id, hubtel_amount_ghs_cents, hubtel_exchange_rate, created_at, invoice_line_items(label, amount_cents, sort_order), shipments(code, clients(client_code, full_name, email, phone, city, country, created_at))",
+      "id, invoice_code, amount_cents, currency, paid, deposit_paid, paid_at, hubtel_client_reference, hubtel_transaction_id, hubtel_amount_ghs_cents, hubtel_exchange_rate, created_at, invoice_line_items(label, amount_cents, sort_order), shipments(code, clients(client_code, full_name, email, phone, city, country, created_at))",
     )
     .order("created_at", { ascending: false });
   if (error) throw error;
@@ -935,6 +946,36 @@ export async function updateShipmentStatus(code: string, status: ShipmentStatus,
     .catch((error) => console.warn("Shipment email notification failed", error));
 }
 
+export async function consolidateShipments(codes: string[]): Promise<string> {
+  const db = requireSupabase();
+  const normalizedCodes = [...new Set(codes.map((code) => code.trim().toUpperCase()))];
+  if (!normalizedCodes.length) throw new Error("Select at least one LCL shipment.");
+
+  const reference = `LCL-${new Date().getUTCFullYear()}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+  const { data, error } = await db
+    .from("shipments")
+    .update({ status: "consolidated", consolidation_reference: reference })
+    .in("code", normalizedCodes)
+    .eq("status", "qc")
+    .select("id, code");
+  if (error) throw error;
+  if (!data?.length || data.length !== normalizedCodes.length) {
+    throw new Error("Only QC-approved shipments can be added to a consolidation.");
+  }
+
+  const { data: auth } = await db.auth.getUser();
+  const { error: eventError } = await db.from("shipment_events").insert(
+    data.map((shipment) => ({
+      shipment_id: shipment.id,
+      status: "consolidated" as const,
+      note: `Grouped in LCL consolidation ${reference}`,
+      actor_id: auth.user?.id,
+    })),
+  );
+  if (eventError) throw eventError;
+  return reference;
+}
+
 export async function uploadShipmentPhoto(code: string, file: File): Promise<ShipmentUpload> {
   const db = requireSupabase();
   const [{ data: auth, error: authError }, shipmentId] = await Promise.all([
@@ -994,10 +1035,13 @@ export async function upsertInvoiceQuoteForShipment(
   if (error) throw error;
 }
 
-export async function initiateInvoicePayment(invoiceCode: string) {
+export async function initiateInvoicePayment(
+  invoiceCode: string,
+  paymentType: "deposit" | "full" = "full",
+) {
   const db = requireSupabase();
   const { data, error } = await db.functions.invoke("hubtel-init", {
-    body: { invoice_code: invoiceCode },
+    body: { invoice_code: invoiceCode, payment_type: paymentType },
   });
   if (error) throw error;
   if (!data?.checkout_url) throw new Error("Hubtel checkout URL was not returned.");

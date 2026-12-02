@@ -21,17 +21,20 @@ const voltCargoLogo =
 
 const warehouseAddresses = {
   "Air Freight": [
-    "2F12, 2nd Floor, Jiuzhilong Trade City",
-    "No. 18 Guangyuan West Road",
-    "Kuangquan Street, Yuexiu District",
-    "Guangzhou City, Guangdong Province, China",
-    "广东省广州市越秀区广州市矿泉街道广园西路18号九之龙商贸城2楼2F12",
+    "Warehouse D2, Helongsha Road",
+    "Lishui Town, Nanhai District",
+    "Foshan City, Guangdong Province, China",
+    "Warehouse Contact/PIC: Mr. Yang",
+    "Phone: 0086-15603070111",
+    "Warehouse code: VOLT3126",
   ],
   "Ocean Freight": [
-    "North Area of Shanghua Industrial Zone",
-    "Lecong Town, Shunde District",
+    "Warehouse D2, Helongsha Road",
+    "Lishui Town, Nanhai District",
     "Foshan City, Guangdong Province, China",
-    "佛山市顺德区乐从镇上华工业北区1号",
+    "Warehouse Contact/PIC: Mr. Yang",
+    "Phone: 0086-15603070111",
+    "Warehouse code: VOLT3126",
   ],
 } as const;
 
@@ -141,12 +144,25 @@ function DashboardPage() {
     queryFn: getClientDashboardData,
   });
   const paymentMutation = useMutation({
-    mutationFn: initiateInvoicePayment,
+    mutationFn: ({
+      invoiceCode,
+      paymentType,
+    }: {
+      invoiceCode: string;
+      paymentType: "deposit" | "full";
+    }) => initiateInvoicePayment(invoiceCode, paymentType),
     onSettled: () => setPayingInvoiceId(null),
   });
   const currentClient = data?.currentClient ?? null;
   const clientShipments = data?.shipments ?? [];
   const clientInvoices = data?.invoices ?? [];
+  const invoicesByShipment = new Map(clientInvoices.map((invoice) => [invoice.code, invoice]));
+  const depositDueShipments = clientShipments.filter((shipment) => {
+    const invoice = invoicesByShipment.get(shipment.code);
+    return (
+      shipment.status !== "created" && shipment.status !== "delivered" && !invoice?.depositPaid
+    );
+  });
 
   const filtered = clientShipments.filter(
     (s) =>
@@ -238,6 +254,45 @@ function DashboardPage() {
           {currentClient.email}
         </span>
       </div>
+      {depositDueShipments.length > 0 && (
+        <section className="mb-6 rounded-2xl border border-accent-orange/25 bg-accent-orange/10 p-5 shadow-sm">
+          <p className="text-xs font-bold tracking-widest text-accent-orange uppercase">
+            China warehouse payment required
+          </p>
+          <h2 className="mt-2 text-lg font-bold text-navy">
+            Please pay 50% before your goods leave the China warehouse.
+          </h2>
+          <p className="mt-2 text-sm text-navy/65">
+            Your goods have arrived at our China warehouse. A 50% deposit is required before we
+            dispatch them to Ghana. This reminder will remain here until the deposit is paid.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {depositDueShipments.map((shipment) => {
+              const invoice = invoicesByShipment.get(shipment.code);
+              return invoice ? (
+                <button
+                  key={shipment.code}
+                  onClick={() => {
+                    setPayingInvoiceId(invoice.id);
+                    paymentMutation.mutate({ invoiceCode: invoice.id, paymentType: "deposit" });
+                  }}
+                  disabled={paymentMutation.isPending || invoice.depositPaid}
+                  className="rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:opacity-60"
+                >
+                  Pay 50% for {shipment.code}
+                </button>
+              ) : (
+                <span
+                  key={shipment.code}
+                  className="rounded-full bg-white px-3 py-2 font-mono text-xs text-navy/65"
+                >
+                  {shipment.code} · invoice pending
+                </span>
+              );
+            })}
+          </div>
+        </section>
+      )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="Active shipments"
@@ -414,12 +469,12 @@ function DashboardPage() {
                 <span
                   className={cn(
                     "rounded-full px-2 py-0.5 text-xs font-medium",
-                    inv.paid
+                    inv.paid || inv.depositPaid
                       ? "bg-accent-green/10 text-accent-green"
                       : "bg-accent-orange/10 text-accent-orange",
                   )}
                 >
-                  {inv.paid ? "Paid" : "Due"}
+                  {inv.paid ? "Paid" : inv.depositPaid ? "50% deposit paid" : "Due"}
                 </span>
               </div>
               <p className="mt-2 text-2xl font-bold">${inv.amount.toLocaleString()}</p>
@@ -430,14 +485,19 @@ function DashboardPage() {
                 <button
                   onClick={() => {
                     setPayingInvoiceId(inv.id);
-                    paymentMutation.mutate(inv.id);
+                    paymentMutation.mutate({
+                      invoiceCode: inv.id,
+                      paymentType: inv.depositPaid ? "full" : "deposit",
+                    });
                   }}
                   disabled={paymentMutation.isPending}
                   className="mt-3 w-full rounded-full bg-brand py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {paymentMutation.isPending && payingInvoiceId === inv.id
                     ? "Opening Hubtel..."
-                    : "Pay with Hubtel"}
+                    : inv.depositPaid
+                      ? "Pay remaining balance with Hubtel"
+                      : "Pay 50% deposit with Hubtel"}
                 </button>
               )}
               <button

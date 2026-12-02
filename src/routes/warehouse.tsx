@@ -9,6 +9,7 @@ import {
   parseShipmentDescription,
   STATUS_LABEL,
   statusColor,
+  consolidateShipments,
   updateShipmentStatus,
   type Shipment,
 } from "@/lib/data";
@@ -44,6 +45,7 @@ function WarehouseContent() {
   const [feed, setFeed] = useState<{ code: string; action: string; time: string }[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [selectedForConsolidation, setSelectedForConsolidation] = useState<string[]>([]);
   const statusMutation = useMutation({
     mutationFn: ({
       code,
@@ -75,6 +77,19 @@ function WarehouseContent() {
     onError: (err) => {
       setActionMessage(null);
       setActionError(err instanceof Error ? err.message : "Could not update shipment status.");
+    },
+  });
+  const consolidationMutation = useMutation({
+    mutationFn: () => consolidateShipments(selectedForConsolidation),
+    onSuccess: async (reference) => {
+      setSelectedForConsolidation([]);
+      setActionError(null);
+      setActionMessage(`Created ${reference} with ${selectedForConsolidation.length} shipment(s).`);
+      await queryClient.invalidateQueries({ queryKey: ["warehouse-shipments"] });
+    },
+    onError: (err) => {
+      setActionMessage(null);
+      setActionError(err instanceof Error ? err.message : "Could not create consolidation.");
     },
   });
 
@@ -116,7 +131,7 @@ function WarehouseContent() {
     setScan("");
   };
 
-  const consolidateShipment = (shipment: Shipment) => {
+  const toggleConsolidationSelection = (shipment: Shipment) => {
     if (shipment.status !== "qc") {
       setActionMessage(null);
       setActionError(`${shipment.code} must pass QC before consolidation.`);
@@ -128,11 +143,11 @@ function WarehouseContent() {
       return;
     }
     setActionError(null);
-    statusMutation.mutate({
-      code: shipment.code,
-      status: "consolidated",
-      note: "Consolidated and assigned for outbound freight",
-    });
+    setSelectedForConsolidation((selected) =>
+      selected.includes(shipment.code)
+        ? selected.filter((code) => code !== shipment.code)
+        : [...selected, shipment.code],
+    );
   };
 
   const releaseToFreight = (shipment: Shipment) => {
@@ -141,6 +156,13 @@ function WarehouseContent() {
     if (!ready) {
       setActionMessage(null);
       setActionError(`${shipment.code} is not ready for international freight.`);
+      return;
+    }
+    if (shipment.invoiceTotal > 0 && !shipment.depositPaid) {
+      setActionMessage(null);
+      setActionError(
+        `${shipment.code} cannot leave the China warehouse until the 50% deposit is paid.`,
+      );
       return;
     }
     setActionError(null);
@@ -316,13 +338,30 @@ function WarehouseContent() {
             </p>
             <p className="mt-2 text-xs text-navy/45">
               Clicking "Mark consolidated" records that the LCL consignment has been physically
-              grouped for ocean freight, then moves it to International Freight Release.
+              grouped for ocean freight. Select one or more consignments to create one traceable
+              consolidation, then release it to International Freight Release.
             </p>
           </div>
           <div className="rounded-full bg-brand/10 px-4 py-2 text-sm font-semibold text-brand">
-            {readyToConsolidate.length} ready
+            {selectedForConsolidation.length
+              ? `${selectedForConsolidation.length} selected`
+              : `${readyToConsolidate.length} ready`}
           </div>
         </div>
+        {readyToConsolidate.length > 0 && (
+          <div className="flex flex-col gap-3 border-b border-navy/5 bg-brand/5 p-6 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-navy/65">
+              Selected goods will share one consolidation reference and remain linked after release.
+            </p>
+            <button
+              onClick={() => consolidationMutation.mutate()}
+              disabled={!selectedForConsolidation.length || consolidationMutation.isPending}
+              className="rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {consolidationMutation.isPending ? "Creating..." : "Create consolidation"}
+            </button>
+          </div>
+        )}
 
         <div className="grid gap-4 p-6 lg:grid-cols-2">
           {readyToConsolidate.map((s) => (
@@ -331,7 +370,8 @@ function WarehouseContent() {
               shipment={s}
               loading={statusMutation.isPending}
               actionLabel="Mark consolidated"
-              onConsolidate={() => consolidateShipment(s)}
+              selected={selectedForConsolidation.includes(s.code)}
+              onConsolidate={() => toggleConsolidationSelection(s)}
             />
           ))}
           {readyToConsolidate.length === 0 && (
@@ -339,6 +379,8 @@ function WarehouseContent() {
           )}
         </div>
       </section>
+
+      <ConsolidationGroups shipments={shipments} />
 
       <section className="mt-8 rounded-3xl border border-navy/5 bg-white shadow-sm">
         <div className="flex flex-col justify-between gap-4 border-b border-navy/5 p-6 md:flex-row md:items-center">
@@ -429,11 +471,13 @@ function WarehouseCard({
   loading,
   actionLabel = "Consolidate",
   onConsolidate,
+  selected = false,
 }: {
   shipment: Shipment;
   loading: boolean;
   actionLabel?: string;
   onConsolidate: () => void;
+  selected?: boolean;
 }) {
   const description = parseShipmentDescription(shipment.description);
   const measurement =
@@ -442,7 +486,12 @@ function WarehouseCard({
       : { label: "Volume", value: `${shipment.cbm} CBM` };
 
   return (
-    <div className="rounded-2xl border border-navy/5 bg-surface p-5">
+    <div
+      className={cn(
+        "rounded-2xl border bg-surface p-5",
+        selected ? "border-brand ring-2 ring-brand/20" : "border-navy/5",
+      )}
+    >
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="font-mono text-sm font-bold text-brand">{shipment.code}</p>
@@ -462,15 +511,32 @@ function WarehouseCard({
           <p className="mt-2 text-xs text-navy/50">
             {description.item || shipment.description || "Shipment cargo"}
           </p>
-        </div>
-        <span
-          className={cn(
-            "rounded-full px-2.5 py-1 text-xs ring-1 ring-inset",
-            statusColor(shipment.status),
+          {shipment.consolidationReference && (
+            <p className="mt-2 font-mono text-[11px] font-semibold text-brand">
+              Consolidation: {shipment.consolidationReference}
+            </p>
           )}
-        >
-          {STATUS_LABEL[shipment.status]}
-        </span>
+        </div>
+        <div className="flex items-center gap-2">
+          {actionLabel === "Mark consolidated" && (
+            <span
+              className={cn(
+                "rounded-full px-2.5 py-1 text-xs font-semibold",
+                selected ? "bg-brand text-white" : "bg-white text-navy/45",
+              )}
+            >
+              {selected ? "Selected" : "Select"}
+            </span>
+          )}
+          <span
+            className={cn(
+              "rounded-full px-2.5 py-1 text-xs ring-1 ring-inset",
+              statusColor(shipment.status),
+            )}
+          >
+            {STATUS_LABEL[shipment.status]}
+          </span>
+        </div>
       </div>
       <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
         <MiniDetail label="Pieces" value={shipment.pieces} />
@@ -489,6 +555,57 @@ function WarehouseCard({
         </span>
       </div>
     </div>
+  );
+}
+
+function ConsolidationGroups({ shipments }: { shipments: Shipment[] }) {
+  const groups = [
+    ...new Set(shipments.map((shipment) => shipment.consolidationReference).filter(Boolean)),
+  ]
+    .map((reference) => ({
+      reference: reference as string,
+      shipments: shipments.filter((shipment) => shipment.consolidationReference === reference),
+    }))
+    .sort((a, b) => b.reference.localeCompare(a.reference));
+
+  if (!groups.length) return null;
+  return (
+    <section className="mt-8 rounded-3xl border border-navy/5 bg-white p-6 shadow-sm">
+      <div className="mb-5 flex items-center justify-between">
+        <div>
+          <h2 className="text-xl font-bold">Active consolidations</h2>
+          <p className="text-sm text-navy/50">
+            Every shipment remains visibly linked to its LCL group.
+          </p>
+        </div>
+        <Boxes className="h-5 w-5 text-brand" />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        {groups.map((group) => (
+          <div key={group.reference} className="rounded-2xl border border-brand/15 bg-brand/5 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="font-mono text-sm font-bold text-brand">{group.reference}</p>
+              <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-navy/55">
+                {group.shipments.length} shipment{group.shipments.length === 1 ? "" : "s"}
+              </span>
+            </div>
+            <div className="mt-3 space-y-2">
+              {group.shipments.map((shipment) => (
+                <div
+                  key={shipment.code}
+                  className="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-xs"
+                >
+                  <span className="font-mono font-bold text-navy">{shipment.code}</span>
+                  <span className="text-navy/55">
+                    {shipment.client} · {shipment.pieces} pcs
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 

@@ -302,7 +302,7 @@ function AdminContent() {
                     <defs>
                       <linearGradient id="revenueFill" x1="0" x2="0" y1="0" y2="1">
                         <stop offset="5%" stopColor="#f97316" stopOpacity={0.35} />
-                        <stop offset="95%" stopColor="#f97316" stopOpacity={0} />
+                        <stop offset="95%" stopColor="8" stopOpacity={0} />
                       </linearGradient>
                     </defs>
                     <CartesianGrid stroke="#0f172a" strokeOpacity={0.06} vertical={false} />

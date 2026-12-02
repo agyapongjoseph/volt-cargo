@@ -103,6 +103,19 @@ function ShipmentDetail() {
                 {STATUS_LABEL[shipment.status as keyof typeof STATUS_LABEL]}
               </span>
             </div>
+            {shipment.consolidationReference && (
+              <div className="mb-5 rounded-xl border border-brand/15 bg-brand/5 px-4 py-3">
+                <p className="text-[11px] font-bold tracking-widest text-brand/70 uppercase">
+                  LCL consolidation
+                </p>
+                <p className="mt-1 font-mono text-sm font-bold text-brand">
+                  {shipment.consolidationReference}
+                </p>
+                <p className="mt-1 text-xs text-navy/50">
+                  This shipment is grouped with the other goods in this consolidation.
+                </p>
+              </div>
+            )}
             <ol className="relative space-y-4 border-l-2 border-navy/10 pl-6">
               {STATUS_ORDER.map((s, i) => {
                 const done = i <= currentIdx;
