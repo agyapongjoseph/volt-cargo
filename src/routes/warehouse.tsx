@@ -10,6 +10,8 @@ import {
   STATUS_LABEL,
   statusColor,
   consolidateShipments,
+  moveShipmentToConsolidation,
+  removeShipmentFromConsolidation,
   updateShipmentStatus,
   type Shipment,
 } from "@/lib/data";
@@ -156,13 +158,6 @@ function WarehouseContent() {
     if (!ready) {
       setActionMessage(null);
       setActionError(`${shipment.code} is not ready for international freight.`);
-      return;
-    }
-    if (shipment.invoiceTotal > 0 && !shipment.depositPaid) {
-      setActionMessage(null);
-      setActionError(
-        `${shipment.code} cannot leave the China warehouse until the 50% deposit is paid.`,
-      );
       return;
     }
     setActionError(null);
@@ -559,6 +554,16 @@ function WarehouseCard({
 }
 
 function ConsolidationGroups({ shipments }: { shipments: Shipment[] }) {
+  const queryClient = useQueryClient();
+  const [moveTargets, setMoveTargets] = useState<Record<string, string>>({});
+  const correctionMutation = useMutation({
+    mutationFn: ({ code, target }: { code: string; target: string | null }) =>
+      target ? moveShipmentToConsolidation(code, target) : removeShipmentFromConsolidation(code),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["warehouse-shipments"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-data"] });
+    },
+  });
   const groups = [
     ...new Set(shipments.map((shipment) => shipment.consolidationReference).filter(Boolean)),
   ]
@@ -575,7 +580,8 @@ function ConsolidationGroups({ shipments }: { shipments: Shipment[] }) {
         <div>
           <h2 className="text-xl font-bold">Active consolidations</h2>
           <p className="text-sm text-navy/50">
-            Every shipment remains visibly linked to its LCL group.
+            Every shipment remains visibly linked to its LCL group. Corrections are available before
+            the group is released.
           </p>
         </div>
         <Boxes className="h-5 w-5 text-brand" />
@@ -595,10 +601,52 @@ function ConsolidationGroups({ shipments }: { shipments: Shipment[] }) {
                   key={shipment.code}
                   className="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-xs"
                 >
-                  <span className="font-mono font-bold text-navy">{shipment.code}</span>
-                  <span className="text-navy/55">
-                    {shipment.client} · {shipment.pieces} pcs
-                  </span>
+                  <div>
+                    <p className="font-mono font-bold text-navy">{shipment.code}</p>
+                    <p className="text-navy/55">
+                      {shipment.client} · {shipment.pieces} pcs
+                    </p>
+                  </div>
+                  {shipment.status === "consolidated" && (
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <select
+                        value={moveTargets[shipment.code] ?? ""}
+                        onChange={(event) =>
+                          setMoveTargets((targets) => ({
+                            ...targets,
+                            [shipment.code]: event.target.value,
+                          }))
+                        }
+                        className="max-w-[160px] rounded-full border border-navy/10 bg-white px-2 py-1 text-[11px] text-navy/70"
+                        aria-label={`Move ${shipment.code} to another consolidation`}
+                      >
+                        <option value="">Move to...</option>
+                        {groups
+                          .filter((destination) => destination.reference !== group.reference)
+                          .map((destination) => (
+                            <option key={destination.reference} value={destination.reference}>
+                              {destination.reference}
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        onClick={() =>
+                          correctionMutation.mutate({
+                            code: shipment.code,
+                            target: moveTargets[shipment.code] || null,
+                          })
+                        }
+                        disabled={
+                          correctionMutation.isPending ||
+                          (!moveTargets[shipment.code] &&
+                            correctionMutation.variables?.code === shipment.code)
+                        }
+                        className="rounded-full bg-brand px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
+                      >
+                        {moveTargets[shipment.code] ? "Move" : "Remove"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

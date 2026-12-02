@@ -21,6 +21,7 @@ type InvoiceRecord = {
   shipments?:
     | {
         code?: string;
+        status?: string;
         clients?: {
           client_code?: string;
           full_name?: string;
@@ -30,6 +31,7 @@ type InvoiceRecord = {
       }
     | Array<{
         code?: string;
+        status?: string;
         clients?: {
           client_code?: string;
           full_name?: string;
@@ -71,7 +73,7 @@ Deno.serve(async (req: Request) => {
   const { data: invoice, error: invoiceError } = await userClient
     .from("invoices")
     .select(
-      "invoice_code, amount_cents, currency, paid, deposit_paid, shipments(code, clients(client_code, full_name, email, phone))",
+      "invoice_code, amount_cents, currency, paid, deposit_paid, shipments(code, status, clients(client_code, full_name, email, phone))",
     )
     .eq("invoice_code", invoice_code.trim().toUpperCase())
     .maybeSingle<InvoiceRecord>();
@@ -87,6 +89,14 @@ Deno.serve(async (req: Request) => {
 
   const shipment = Array.isArray(invoice.shipments) ? invoice.shipments[0] : invoice.shipments;
   const client = Array.isArray(shipment?.clients) ? shipment?.clients[0] : shipment?.clients;
+  if (
+    payment_type === "deposit" &&
+    !["in_transit", "port_gh", "cleared", "ghana_warehouse", "out_for_delivery"].includes(
+      shipment?.status ?? "",
+    )
+  ) {
+    return json({ error: "The 50% deposit becomes payable once the shipment is in transit." }, 400);
+  }
   const exchangeRate = await getUsdToGhsRate(adminClient).catch((error) => {
     return error instanceof Error ? error.message : "Could not load exchange rate";
   });

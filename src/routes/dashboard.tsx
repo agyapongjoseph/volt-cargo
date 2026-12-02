@@ -160,7 +160,9 @@ function DashboardPage() {
   const depositDueShipments = clientShipments.filter((shipment) => {
     const invoice = invoicesByShipment.get(shipment.code);
     return (
-      shipment.status !== "created" && shipment.status !== "delivered" && !invoice?.depositPaid
+      ["in_transit", "port_gh", "cleared", "ghana_warehouse", "out_for_delivery"].includes(
+        shipment.status,
+      ) && !invoice?.depositPaid
     );
   });
 
@@ -257,14 +259,14 @@ function DashboardPage() {
       {depositDueShipments.length > 0 && (
         <section className="mb-6 rounded-2xl border border-accent-orange/25 bg-accent-orange/10 p-5 shadow-sm">
           <p className="text-xs font-bold tracking-widest text-accent-orange uppercase">
-            China warehouse payment required
+            In-transit payment required
           </p>
           <h2 className="mt-2 text-lg font-bold text-navy">
-            Please pay 50% before your goods leave the China warehouse.
+            Please pay 50% while your goods are in transit to Ghana.
           </h2>
           <p className="mt-2 text-sm text-navy/65">
-            Your goods have arrived at our China warehouse. A 50% deposit is required before we
-            dispatch them to Ghana. This reminder will remain here until the deposit is paid.
+            Your goods are now in transit to Ghana. Please pay the required 50% deposit. This
+            reminder will remain here until the deposit is paid.
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             {depositDueShipments.map((shipment) => {
@@ -462,52 +464,62 @@ function DashboardPage() {
           </div>
         </div>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-          {clientInvoices.map((inv) => (
-            <div key={inv.id} className="rounded-xl border border-navy/5 bg-surface p-4">
-              <div className="flex items-center justify-between">
-                <p className="font-mono text-xs text-navy/60">{inv.id}</p>
-                <span
-                  className={cn(
-                    "rounded-full px-2 py-0.5 text-xs font-medium",
-                    inv.paid || inv.depositPaid
-                      ? "bg-accent-green/10 text-accent-green"
-                      : "bg-accent-orange/10 text-accent-orange",
-                  )}
-                >
-                  {inv.paid ? "Paid" : inv.depositPaid ? "50% deposit paid" : "Due"}
-                </span>
-              </div>
-              <p className="mt-2 text-2xl font-bold">${inv.amount.toLocaleString()}</p>
-              <p className="text-xs text-navy/50">
-                {inv.code} • Issued {inv.issued}
-              </p>
-              {!inv.paid && (
+          {clientInvoices.map((inv) => {
+            const shipment = clientShipments.find((item) => item.code === inv.code);
+            const depositAvailable =
+              inv.depositPaid ||
+              ["in_transit", "port_gh", "cleared", "ghana_warehouse", "out_for_delivery"].includes(
+                shipment?.status ?? "",
+              );
+            return (
+              <div key={inv.id} className="rounded-xl border border-navy/5 bg-surface p-4">
+                <div className="flex items-center justify-between">
+                  <p className="font-mono text-xs text-navy/60">{inv.id}</p>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-xs font-medium",
+                      inv.paid || inv.depositPaid
+                        ? "bg-accent-green/10 text-accent-green"
+                        : "bg-accent-orange/10 text-accent-orange",
+                    )}
+                  >
+                    {inv.paid ? "Paid" : inv.depositPaid ? "50% deposit paid" : "Due"}
+                  </span>
+                </div>
+                <p className="mt-2 text-2xl font-bold">${inv.amount.toLocaleString()}</p>
+                <p className="text-xs text-navy/50">
+                  {inv.code} • Issued {inv.issued}
+                </p>
+                {!inv.paid && (
+                  <button
+                    onClick={() => {
+                      setPayingInvoiceId(inv.id);
+                      paymentMutation.mutate({
+                        invoiceCode: inv.id,
+                        paymentType: inv.depositPaid ? "full" : "deposit",
+                      });
+                    }}
+                    disabled={paymentMutation.isPending || !depositAvailable}
+                    className="mt-3 w-full rounded-full bg-brand py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {paymentMutation.isPending && payingInvoiceId === inv.id
+                      ? "Opening Hubtel..."
+                      : inv.depositPaid
+                        ? "Pay remaining balance with Hubtel"
+                        : depositAvailable
+                          ? "Pay 50% deposit with Hubtel"
+                          : "Available when shipment is in transit"}
+                  </button>
+                )}
                 <button
-                  onClick={() => {
-                    setPayingInvoiceId(inv.id);
-                    paymentMutation.mutate({
-                      invoiceCode: inv.id,
-                      paymentType: inv.depositPaid ? "full" : "deposit",
-                    });
-                  }}
-                  disabled={paymentMutation.isPending}
-                  className="mt-3 w-full rounded-full bg-brand py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-60"
+                  onClick={() => downloadInvoiceReceipt(inv)}
+                  className="mt-2 w-full rounded-full border border-navy/10 bg-white py-2 text-xs font-semibold text-navy/70 hover:bg-white/70"
                 >
-                  {paymentMutation.isPending && payingInvoiceId === inv.id
-                    ? "Opening Hubtel..."
-                    : inv.depositPaid
-                      ? "Pay remaining balance with Hubtel"
-                      : "Pay 50% deposit with Hubtel"}
+                  Download {inv.paid ? "receipt" : "invoice"} PDF
                 </button>
-              )}
-              <button
-                onClick={() => downloadInvoiceReceipt(inv)}
-                className="mt-2 w-full rounded-full border border-navy/10 bg-white py-2 text-xs font-semibold text-navy/70 hover:bg-white/70"
-              >
-                Download {inv.paid ? "receipt" : "invoice"} PDF
-              </button>
-            </div>
-          ))}
+              </div>
+            );
+          })}
         </div>
       </section>
 

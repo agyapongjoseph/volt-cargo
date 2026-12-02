@@ -976,6 +976,53 @@ export async function consolidateShipments(codes: string[]): Promise<string> {
   return reference;
 }
 
+export async function moveShipmentToConsolidation(code: string, targetReference: string) {
+  const db = requireSupabase();
+  const shipmentCode = code.trim().toUpperCase();
+  const reference = targetReference.trim().toUpperCase();
+  if (!reference) throw new Error("Choose a destination consolidation.");
+
+  const { data, error } = await db
+    .from("shipments")
+    .update({ consolidation_reference: reference })
+    .eq("code", shipmentCode)
+    .eq("status", "consolidated")
+    .select("id");
+  if (error) throw error;
+  if (!data?.length) throw new Error("Only unreleased consolidated shipments can be moved.");
+
+  const { data: auth } = await db.auth.getUser();
+  const { error: eventError } = await db.from("shipment_events").insert({
+    shipment_id: data[0].id,
+    status: "consolidated",
+    note: `Moved to LCL consolidation ${reference}`,
+    actor_id: auth.user?.id,
+  });
+  if (eventError) throw eventError;
+}
+
+export async function removeShipmentFromConsolidation(code: string) {
+  const db = requireSupabase();
+  const shipmentCode = code.trim().toUpperCase();
+  const { data, error } = await db
+    .from("shipments")
+    .update({ status: "qc", consolidation_reference: null })
+    .eq("code", shipmentCode)
+    .eq("status", "consolidated")
+    .select("id");
+  if (error) throw error;
+  if (!data?.length) throw new Error("Only unreleased consolidated shipments can be removed.");
+
+  const { data: auth } = await db.auth.getUser();
+  const { error: eventError } = await db.from("shipment_events").insert({
+    shipment_id: data[0].id,
+    status: "qc",
+    note: "Removed from LCL consolidation for correction",
+    actor_id: auth.user?.id,
+  });
+  if (eventError) throw eventError;
+}
+
 export async function uploadShipmentPhoto(code: string, file: File): Promise<ShipmentUpload> {
   const db = requireSupabase();
   const [{ data: auth, error: authError }, shipmentId] = await Promise.all([
