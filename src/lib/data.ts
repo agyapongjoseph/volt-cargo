@@ -1023,6 +1023,33 @@ export async function removeShipmentFromConsolidation(code: string) {
   if (eventError) throw eventError;
 }
 
+export async function releaseConsolidation(reference: string) {
+  const db = requireSupabase();
+  const consolidationReference = reference.trim().toUpperCase();
+  if (!consolidationReference) throw new Error("Consolidation reference is required.");
+
+  const { data, error } = await db
+    .from("shipments")
+    .update({ status: "in_transit" })
+    .eq("consolidation_reference", consolidationReference)
+    .eq("status", "consolidated")
+    .select("id, code");
+  if (error) throw error;
+  if (!data?.length) throw new Error("No unreleased shipments remain in this consolidation.");
+
+  const { data: auth } = await db.auth.getUser();
+  const { error: eventError } = await db.from("shipment_events").insert(
+    data.map((shipment) => ({
+      shipment_id: shipment.id,
+      status: "in_transit" as const,
+      note: `LCL consolidation ${consolidationReference} released to international freight`,
+      actor_id: auth.user?.id,
+    })),
+  );
+  if (eventError) throw eventError;
+  return data.length;
+}
+
 export async function uploadShipmentPhoto(code: string, file: File): Promise<ShipmentUpload> {
   const db = requireSupabase();
   const [{ data: auth, error: authError }, shipmentId] = await Promise.all([

@@ -12,6 +12,7 @@ import {
   consolidateShipments,
   moveShipmentToConsolidation,
   removeShipmentFromConsolidation,
+  releaseConsolidation,
   updateShipmentStatus,
   type Shipment,
 } from "@/lib/data";
@@ -564,6 +565,15 @@ function ConsolidationGroups({ shipments }: { shipments: Shipment[] }) {
       void queryClient.invalidateQueries({ queryKey: ["admin-data"] });
     },
   });
+  const releaseMutation = useMutation({
+    mutationFn: releaseConsolidation,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["warehouse-shipments"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-data"] });
+      void queryClient.invalidateQueries({ queryKey: ["delivery-shipments"] });
+      void queryClient.invalidateQueries({ queryKey: ["portal-notifications"] });
+    },
+  });
   const groups = [
     ...new Set(shipments.map((shipment) => shipment.consolidationReference).filter(Boolean)),
   ]
@@ -571,6 +581,7 @@ function ConsolidationGroups({ shipments }: { shipments: Shipment[] }) {
       reference: reference as string,
       shipments: shipments.filter((shipment) => shipment.consolidationReference === reference),
     }))
+    .filter((group) => group.shipments.some((shipment) => shipment.status === "consolidated"))
     .sort((a, b) => b.reference.localeCompare(a.reference));
 
   if (!groups.length) return null;
@@ -581,7 +592,7 @@ function ConsolidationGroups({ shipments }: { shipments: Shipment[] }) {
           <h2 className="text-xl font-bold">Active consolidations</h2>
           <p className="text-sm text-navy/50">
             Every shipment remains visibly linked to its LCL group. Corrections are available before
-            the group is released.
+            the group is released. Use “Release group” to send all unreleased goods to freight.
           </p>
         </div>
         <Boxes className="h-5 w-5 text-brand" />
@@ -591,9 +602,20 @@ function ConsolidationGroups({ shipments }: { shipments: Shipment[] }) {
           <div key={group.reference} className="rounded-2xl border border-brand/15 bg-brand/5 p-4">
             <div className="flex items-center justify-between gap-3">
               <p className="font-mono text-sm font-bold text-brand">{group.reference}</p>
-              <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-navy/55">
-                {group.shipments.length} shipment{group.shipments.length === 1 ? "" : "s"}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-navy/55">
+                  {group.shipments.length} shipment{group.shipments.length === 1 ? "" : "s"}
+                </span>
+                {group.shipments.some((shipment) => shipment.status === "consolidated") && (
+                  <button
+                    onClick={() => releaseMutation.mutate(group.reference)}
+                    disabled={releaseMutation.isPending}
+                    className="rounded-full bg-brand px-3 py-1 text-xs font-semibold text-white hover:bg-brand/90 disabled:opacity-50"
+                  >
+                    {releaseMutation.isPending ? "Releasing..." : "Release group"}
+                  </button>
+                )}
+              </div>
             </div>
             <div className="mt-3 space-y-2">
               {group.shipments.map((shipment) => (
