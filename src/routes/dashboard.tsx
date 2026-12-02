@@ -136,6 +136,7 @@ export const Route = createFileRoute("/dashboard")({
 function DashboardPage() {
   const [showNew, setShowNew] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [showDepositPrompt, setShowDepositPrompt] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [payingInvoiceId, setPayingInvoiceId] = useState<string | null>(null);
@@ -165,6 +166,10 @@ function DashboardPage() {
       ) && !invoice?.depositPaid
     );
   });
+
+  useEffect(() => {
+    setShowDepositPrompt(depositDueShipments.length > 0);
+  }, [depositDueShipments.length]);
 
   const filtered = clientShipments.filter(
     (s) =>
@@ -257,8 +262,8 @@ function DashboardPage() {
         </span>
       </div>
       {depositDueShipments.length > 0 && (
-        <section className="mb-6 rounded-2xl border border-accent-orange/25 bg-accent-orange/10 p-5 shadow-sm">
-          <p className="text-xs font-bold tracking-widest text-accent-orange uppercase">
+        <section className="mb-6 rounded-2xl border border-brand/20 bg-brand/5 p-5 shadow-sm">
+          <p className="text-xs font-bold tracking-widest text-brand uppercase">
             In-transit payment required
           </p>
           <h2 className="mt-2 text-lg font-bold text-navy">
@@ -294,6 +299,84 @@ function DashboardPage() {
             })}
           </div>
         </section>
+      )}
+      {showDepositPrompt && depositDueShipments.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-navy/55 px-4 py-6 backdrop-blur-sm"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setShowDepositPrompt(false);
+          }}
+        >
+          <div
+            className="w-full max-w-lg rounded-3xl border border-brand/20 bg-white p-6 shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="deposit-prompt-title"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-brand text-white">
+                  <CheckCircle2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold tracking-widest text-brand uppercase">
+                    VoltCargo payment notice
+                  </p>
+                  <h2 id="deposit-prompt-title" className="mt-1 text-xl font-bold text-navy">
+                    Please pay 50% while your goods are in transit
+                  </h2>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowDepositPrompt(false)}
+                className="rounded-full p-2 text-navy/45 hover:bg-brand/10 hover:text-brand"
+                aria-label="Close payment notice"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="mt-5 text-sm leading-6 text-navy/65">
+              Your goods are on their way to Ghana. A 50% deposit is required. This notice and the
+              reminder on your dashboard will remain until the deposit is paid.
+            </p>
+            <div className="mt-4 space-y-2">
+              {depositDueShipments.map((shipment) => {
+                const invoice = invoicesByShipment.get(shipment.code);
+                return (
+                  <div
+                    key={shipment.code}
+                    className="flex items-center justify-between gap-3 rounded-2xl bg-brand/5 px-4 py-3"
+                  >
+                    <span className="font-mono text-xs font-bold text-navy">{shipment.code}</span>
+                    {invoice ? (
+                      <button
+                        onClick={() => {
+                          setPayingInvoiceId(invoice.id);
+                          paymentMutation.mutate({
+                            invoiceCode: invoice.id,
+                            paymentType: "deposit",
+                          });
+                        }}
+                        disabled={paymentMutation.isPending}
+                        className="rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-brand/90 disabled:opacity-60"
+                      >
+                        {paymentMutation.isPending && payingInvoiceId === invoice.id
+                          ? "Opening Hubtel..."
+                          : "Pay 50% now"}
+                      </button>
+                    ) : (
+                      <span className="text-xs text-navy/50">Invoice pending</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <p className="mt-4 text-center text-xs text-navy/45">
+              You can close this window, but the payment reminder will remain visible.
+            </p>
+          </div>
+        </div>
       )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
