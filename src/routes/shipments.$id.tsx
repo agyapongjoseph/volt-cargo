@@ -47,7 +47,9 @@ function ShipmentDetail() {
     queryKey: ["shipment-photos", id],
     queryFn: () => getShipmentPhotos(id),
   });
-  const paymentMutation = useMutation({ mutationFn: initiateInvoicePayment });
+  const paymentMutation = useMutation({
+    mutationFn: (invoiceCode: string) => initiateInvoicePayment(invoiceCode, "full"),
+  });
   const messageMutation = useMutation({
     mutationFn: () => sendShipmentMessage(id, message),
     onSuccess: async () => {
