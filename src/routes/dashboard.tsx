@@ -137,6 +137,7 @@ function DashboardPage() {
   const [showNew, setShowNew] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [showDepositPrompt, setShowDepositPrompt] = useState(false);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
   const exportRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [payingInvoiceId, setPayingInvoiceId] = useState<string | null>(null);
@@ -152,7 +153,13 @@ function DashboardPage() {
       invoiceCode: string;
       paymentType: "deposit" | "full";
     }) => initiateInvoicePayment(invoiceCode, paymentType),
+    onMutate: () => setPaymentError(null),
     onSettled: () => setPayingInvoiceId(null),
+    onError: (error) => {
+      setPaymentError(
+        error instanceof Error ? error.message : "Could not open the Hubtel payment page.",
+      );
+    },
   });
   const currentClient = data?.currentClient ?? null;
   const clientShipments = data?.shipments ?? [];
@@ -372,6 +379,11 @@ function DashboardPage() {
                 );
               })}
             </div>
+            {paymentError && (
+              <p className="mt-4 rounded-xl border border-accent-red/20 bg-accent-red/5 px-4 py-3 text-xs text-accent-red">
+                {paymentError}
+              </p>
+            )}
             <p className="mt-4 text-center text-xs text-navy/45">
               You can close this window, but the payment reminder will remain visible.
             </p>
